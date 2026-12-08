@@ -75,6 +75,22 @@
   .btn.ghost{background:#eef2f7;color:#1b1f24}
   .btns{display:flex;gap:8px;flex-wrap:wrap}
 
+  /* 지역 선택 */
+  #top h1{white-space:nowrap}
+  .ib.rb{width:auto;padding:0 11px;font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:4px;max-width:140px}
+  .ib.rb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ib.sm{width:auto;height:34px;padding:0 12px;font-size:13px;border-radius:10px}
+  #rsheet{display:flex;flex-direction:column;max-height:54vh;overflow:hidden}
+  .rscroll{flex:1;min-height:70px;overflow:auto;margin-top:2px;overscroll-behavior:contain}
+  #rGuBox,#rInfo{flex:none}
+  .rhead{display:flex;align-items:center;gap:8px}
+  .seg{flex:1;display:flex;background:#eef2f7;border-radius:10px;padding:3px}
+  .seg button{flex:1;height:34px;border-radius:8px;font-size:14px;font-weight:600;color:#5a6470}
+  .seg button.on{background:#fff;color:#1b1f24;box-shadow:0 1px 3px #0002}
+  #rInfo{font-size:12.5px;color:#6a737d;margin:10px 2px 0}
+  .gutitle{font-size:13px;font-weight:700;margin:14px 2px 0}
+  #rsheet[hidden],#rGuBox[hidden]{display:none}
+
   #viewer{position:absolute;inset:0;z-index:60;background:#000e;display:grid;place-items:center}
   #viewer img{max-width:100%;max-height:100%}
   #mapErr{position:absolute;inset:0;z-index:15;display:grid;place-items:center;text-align:center;padding:30px;line-height:1.6;color:#444;background:#e9edf2}
@@ -91,6 +107,7 @@
 
 <div id="top">
   <h1>📍 임장노트</h1>
+  <button class="ib rb" id="btnRegion" aria-label="지역 선택">🗺️ <span id="regionLbl">지역</span></button>
   <button class="ib" id="btnList" aria-label="기록 목록">🗂️</button>
   <button class="ib" id="btnSet" aria-label="설정">⚙️</button>
 </div>
@@ -115,6 +132,19 @@
   </div>
 </div>
 
+<!-- 지역 선택 -->
+<div id="rsheet" class="sheet" hidden>
+  <div class="grab"></div>
+  <div class="rhead">
+    <div class="seg" id="rTabs"><button data-s="서울특별시">서울특별시</button><button data-s="경기도">경기도</button></div>
+    <button class="ib sm" id="rClear">해제</button>
+    <button class="ib sm" id="rClose" aria-label="닫기">✕</button>
+  </div>
+  <div class="rscroll"><div class="tags" id="rChips"></div></div>
+  <div id="rGuBox" hidden><div class="gutitle" id="rGuTitle"></div><div class="tags" id="rGus"></div></div>
+  <div id="rInfo"></div>
+</div>
+
 <!-- 목록 -->
 <div id="list" class="full" hidden>
   <header><h2 id="listTitle">기록 목록</h2><button class="ib" id="listClose">✕</button></header>
@@ -127,7 +157,7 @@
   <div class="body">
     <div class="card">
       <h3>카카오 JavaScript 키</h3>
-      <p>카카오디벨로퍼스 → 내 앱 → 앱 키 → <b>JavaScript 키</b>를 붙여넣으세요. 같은 앱의 [카카오맵]을 ON으로 하고, 플랫폼 → Web에 이 앱의 주소(예: https://아이디.github.io)를 등록해야 지도가 떠요.</p>
+      <p>카카오디벨로퍼스 → 내 앱 → 앱 키 → <b>JavaScript 키</b>를 붙여넣으세요. 같은 앱에서 [카카오맵]을 ON으로 하고, JavaScript 키 설정의 <b>JavaScript SDK 도메인</b>에 이 앱의 주소(예: https://아이디.github.io)를 등록해야 지도가 떠요.</p>
       <input id="keyInput" type="text" placeholder="JavaScript 키" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="btns" style="margin-top:10px"><button class="btn" id="keySave">저장하고 새로고침</button></div>
     </div>
@@ -147,6 +177,7 @@
 <div id="toast"></div>
 <div id="busy" hidden>저장 중…</div>
 
+<script src="regions.js"></script>
 <script>
 const KAKAO_JS_KEY = ''; // 비워두면 앱의 설정 화면에서 입력한 키를 사용해요
 const TAGS = ['소음','주차','일조','경사','상권','학원가','역세권','노후','좋음','별로'];
@@ -332,6 +363,7 @@ async function openDetail(id){
   if (currentId !== null && currentId !== id) await flushSave();
   const rec = byId(id); if (!rec) return;
   currentId = id;
+  $('#rsheet').hidden = true;
   pins.forEach((p, k) => p.el.classList.toggle('sel', k === id));
   if (photoURL) URL.revokeObjectURL(photoURL);
   photoURL = URL.createObjectURL(rec.photo);
@@ -360,6 +392,72 @@ $('#dPhoto').onclick = () => { $('#viewer img').src = photoURL; $('#viewer').hid
 $('#viewer').onclick = () => { $('#viewer').hidden = true; };
 window.addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+
+/* ---------- 지역 선택 (서울특별시 / 경기도) ---------- */
+let rTab = '서울특별시', sel = null, regionPolys = [];
+function pointIn(rings, lat, lng){            // 좌표가 지역 경계 안인지 판정
+  for (const r of rings) {
+    let inside = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const yi = r[i][0], xi = r[i][1], yj = r[j][0], xj = r[j][1];
+      if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  return false;
+}
+function chip(text, on, fn){
+  const b = document.createElement('button'); b.className = 'tag' + (on ? ' on' : ''); b.textContent = text; b.onclick = fn; return b;
+}
+function clearRegionDraw(){ regionPolys.forEach(p => p.setMap(null)); regionPolys = []; }
+function renderRegion(){
+  const data = window.REGIONS || {};
+  document.querySelectorAll('#rTabs button').forEach(b => b.classList.toggle('on', b.dataset.s === rTab));
+  const box = $('#rChips'); box.innerHTML = '';
+  (data[rTab] || []).forEach(it => {
+    const on = sel && sel.tab === rTab && sel.city === it && !sel.gu;
+    box.appendChild(chip(it.n + (it.g ? ' ▾' : ''), on, () => pickRegion(rTab, it, null)));
+  });
+  const gb = $('#rGuBox');
+  if (sel && sel.tab === rTab && sel.city.g) {
+    gb.hidden = false; $('#rGuTitle').textContent = `${sel.city.n} 구별 보기`;
+    const g = $('#rGus'); g.innerHTML = '';
+    g.appendChild(chip('전체', !sel.gu, () => pickRegion(rTab, sel.city, null)));
+    sel.city.g.forEach(x => g.appendChild(chip(x.n, sel.gu === x, () => pickRegion(rTab, sel.city, x))));
+  } else gb.hidden = true;
+  const t = sel && (sel.gu || sel.city);
+  $('#rInfo').textContent = t
+    ? `${sel.gu ? sel.city.n + ' ' + sel.gu.n : sel.city.n} · 내 기록 ${records.filter(r => pointIn(t.p, r.lat, r.lng)).length}개`
+    : '지역을 누르면 지도가 그 지역 전체로 이동해요';
+}
+function pickRegion(tab, city, gu){
+  if (!ready) return toast('지도가 아직 준비되지 않았어요');
+  sel = {tab, city, gu};
+  renderRegion();
+  const t = gu || city;
+  clearRegionDraw();
+  regionPolys = t.p.map(ring => {
+    const pg = new kakao.maps.Polygon({
+      path: ring.map(c => new kakao.maps.LatLng(c[0], c[1])),
+      strokeWeight: 3, strokeColor: '#e8590c', strokeOpacity: .9, strokeStyle: 'solid',
+      fillColor: '#e8590c', fillOpacity: .06
+    });
+    pg.setMap(map); return pg;
+  });
+  const b = t.b, h = $('#rsheet').offsetHeight;
+  map.setBounds(new kakao.maps.LatLngBounds(new kakao.maps.LatLng(b[0], b[1]), new kakao.maps.LatLng(b[2], b[3])), 70, 20, h + 16, 20);
+  firstFix = true;                              // 지역을 고른 뒤에는 첫 GPS 위치로 자동 이동하지 않음
+  $('#regionLbl').textContent = gu ? `${city.n} ${gu.n}` : city.n;
+}
+document.querySelectorAll('#rTabs button').forEach(b => b.onclick = () => { rTab = b.dataset.s; renderRegion(); });
+$('#btnRegion').onclick = async () => {
+  if (!$('#rsheet').hidden) { $('#rsheet').hidden = true; return; }
+  if (!$('#sheet').hidden) await closeDetail();
+  if (!window.REGIONS) toast('지역 데이터를 불러오지 못했어요');
+  renderRegion(); $('#rsheet').hidden = false;
+};
+$('#rClose').onclick = () => { $('#rsheet').hidden = true; };
+$('#rClear').onclick = () => { clearRegionDraw(); sel = null; $('#regionLbl').textContent = '지역'; renderRegion(); toast('지역 표시를 껐어요'); };
 
 /* ---------- 목록 ---------- */
 let listURLs = [];
@@ -439,7 +537,7 @@ $('#importFile').onchange = async e => {
   const key = KAKAO_JS_KEY || localStorage.getItem('kakaoKey') || '';
   if (!key) { showMapErr('카카오 JavaScript 키가 필요해요', '설정에서 키를 입력하면 지도가 나타나요.'); openSettings(); return; }
   try { await loadKakao(key); initMap(); }
-  catch (e) { showMapErr('지도를 불러오지 못했어요', '인터넷 연결, JavaScript 키, 카카오맵 [사용 설정 ON], 그리고 Web 플랫폼에 이 주소가 등록돼 있는지 확인해 주세요. (기록 목록은 그대로 볼 수 있어요)'); }
+  catch (e) { showMapErr('지도를 불러오지 못했어요', '인터넷 연결, JavaScript 키, 카카오맵 [사용 설정 ON], 그리고 JavaScript SDK 도메인에 이 주소가 등록돼 있는지 확인해 주세요. (기록 목록은 그대로 볼 수 있어요)'); }
 })();
 </script>
 </body>
